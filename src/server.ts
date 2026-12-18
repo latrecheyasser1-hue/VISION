@@ -204,6 +204,11 @@ const requireAdminAuth: express.RequestHandler = (req, res, next) => {
 
 // Authenticated Real-Time Events endpoint
 app.get('/api/events', (req, res) => {
+  // Disable long-lived SSE streams on Vercel serverless to avoid burning Fluid Active CPU
+  if (process.env.VERCEL) {
+    return res.status(204).end();
+  }
+
   const token = (req.query.token as string) || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : null);
   if (!isValidAdminToken(token)) {
     return res.status(401).json({ error: 'Unauthorized: Admin authentication required for event stream.' });
@@ -1366,7 +1371,7 @@ app.delete('/api/outreach/:id', requireAdminAuth, async (req, res) => {
 app.get('/api/whatsapp/agent-stats', requireAdminAuth, async (req, res) => {
   try {
     const client = WhatsAppClient.getInstance();
-    if (client.getStatus().status === 'disconnected') {
+    if (!process.env.VERCEL && client.getStatus().status === 'disconnected') {
       const hasSaved = await client.hasSavedSessionInDb();
       if (hasSaved) {
         client.connect().catch((err: any) => console.log('[WhatsApp] Auto-reconnect in stats:', err.message));
@@ -1628,12 +1633,14 @@ if (!process.env.VERCEL) {
   });
 }
 
-// Auto-connect WhatsApp if saved credentials exist in database
-WhatsAppClient.getInstance().hasSavedSessionInDb().then((hasSaved) => {
-  if (hasSaved) {
-    console.log('[Startup] Found saved WhatsApp credentials in Postgres, auto-connecting...');
-    WhatsAppClient.getInstance().connect().catch((err: any) => console.log('[Startup] WhatsApp connect:', err.message));
-  }
-}).catch(() => {});
+// Auto-connect WhatsApp only on persistent servers (never on Vercel serverless)
+if (!process.env.VERCEL) {
+  WhatsAppClient.getInstance().hasSavedSessionInDb().then((hasSaved) => {
+    if (hasSaved) {
+      console.log('[Startup] Found saved WhatsApp credentials in Postgres, auto-connecting...');
+      WhatsAppClient.getInstance().connect().catch((err: any) => console.log('[Startup] WhatsApp connect:', err.message));
+    }
+  }).catch(() => {});
+}
 
 export default app;

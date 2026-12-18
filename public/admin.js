@@ -3551,74 +3551,81 @@ function escapeHtml(str) {
 // REAL-TIME SERVER-SENT EVENTS
 // ==========================================
 function setupRealtimeEvents() {
-  if (window.__visionEventSource) return;
+  const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
-  try {
-    const es = new EventSource('/api/events?token=' + encodeURIComponent(currentAuthToken));
-    window.__visionEventSource = es;
+  // Only open persistent SSE stream on local/persistent server (not Vercel serverless)
+  if (isLocalHost && !window.__visionEventSource) {
+    try {
+      const es = new EventSource('/api/events?token=' + encodeURIComponent(currentAuthToken));
+      window.__visionEventSource = es;
 
-    es.addEventListener('new_lead', (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        console.log('Real-time new lead received:', data);
+      es.addEventListener('new_lead', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          console.log('Real-time new lead received:', data);
+          fetchLeads();
+          fetchClients();
+          fetchStats();
+          const prospect = data && data.lead && data.lead.name ? data.lead.name : 'New Prospect';
+          const act = data && data.lead && data.lead.activity ? ' (' + data.lead.activity + ')' : '';
+          showToast('New Lead: ' + prospect + act, 'success');
+        } catch (err) {
+          console.error('Error handling SSE new_lead event:', err);
+        }
+      });
+
+      es.addEventListener('lead_deleted', (e) => {
         fetchLeads();
+        fetchStats();
+      });
+
+      es.addEventListener('client_deleted', (e) => {
         fetchClients();
         fetchStats();
-        const prospect = data && data.lead && data.lead.name ? data.lead.name : 'New Prospect';
-        const act = data && data.lead && data.lead.activity ? ' (' + data.lead.activity + ')' : '';
-        showToast('New Lead: ' + prospect + act, 'success');
-      } catch (err) {
-        console.error('Error handling SSE new_lead event:', err);
-      }
-    });
+      });
 
-    es.addEventListener('lead_deleted', (e) => {
-      fetchLeads();
-      fetchStats();
-    });
+      es.addEventListener('lead_converted', (e) => {
+        fetchLeads();
+        fetchClients();
+        fetchProjects();
+        fetchStats();
+      });
 
-    es.addEventListener('client_deleted', (e) => {
-      fetchClients();
-      fetchStats();
-    });
+      es.addEventListener('meeting_created', (e) => {
+        fetchMeetings();
+      });
 
-    es.addEventListener('lead_converted', (e) => {
-      fetchLeads();
-      fetchClients();
-      fetchProjects();
-      fetchStats();
-    });
+      es.addEventListener('meeting_updated', (e) => {
+        fetchMeetings();
+      });
 
-    es.addEventListener('meeting_created', (e) => {
-      fetchMeetings();
-    });
+      es.addEventListener('meeting_deleted', (e) => {
+        fetchMeetings();
+      });
 
-    es.addEventListener('meeting_updated', (e) => {
-      fetchMeetings();
-    });
+      es.addEventListener('new_expense', (e) => {
+        fetchStats();
+        if (state.activeTab === 'expenses') {
+          fetchExpenses();
+        }
+      });
 
-    es.addEventListener('meeting_deleted', (e) => {
-      fetchMeetings();
-    });
-
-    es.addEventListener('new_expense', (e) => {
-      fetchStats();
-      if (state.activeTab === 'expenses') {
-        fetchExpenses();
-      }
-    });
-
-    es.onerror = () => {
-      // EventSource automatically retries
-    };
-  } catch (err) {
-    console.error('SSE connection error:', err);
+      es.onerror = () => {
+        // EventSource automatically retries
+      };
+    } catch (err) {
+      console.error('SSE connection error:', err);
+    }
   }
 
-  // Background fallback sync every 15 seconds
-  setInterval(() => {
-    fetchLeads();
-  }, 15000);
+  // Lightweight visibility-aware sync every 60 seconds (only when tab is visible)
+  if (!window.__visionLeadsSyncTimer) {
+    window.__visionLeadsSyncTimer = setInterval(() => {
+      if (!document.hidden) {
+        fetchLeads();
+      }
+    }, 60000);
+  }
 }
 
 // ==========================================
@@ -5537,10 +5544,14 @@ async function refreshWhatsAppAgentStats() {
       repliesEl.textContent = `${data.respondedTotal} closed`;
     }
 
-    // If waiting for QR scan, poll more frequently
+    // If waiting for QR scan, poll every 10s (only when tab is visible)
     if (data.connection.status === 'qr_ready' || data.connection.status === 'connecting') {
       if (!waPollingTimer) {
-        waPollingTimer = setInterval(refreshWhatsAppAgentStats, 3000);
+        waPollingTimer = setInterval(() => {
+          if (!document.hidden) {
+            refreshWhatsAppAgentStats();
+          }
+        }, 10000);
       }
     } else {
       if (waPollingTimer) {
